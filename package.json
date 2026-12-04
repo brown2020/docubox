@@ -73,11 +73,11 @@
     "node": ">=24"
   },
   "overrides": {
-    "@grpc/grpc-js": "1.14.7",
+    "@grpc/grpc-js": "^1.14.7",
     "@modelcontextprotocol/sdk": "1.32.2",
     "katex": "0.19.1",
-    "minimatch": "11.0.4",
-    "glob": "14.0.3",
+    "minimatch": "11.0.10",
+    "glob": "14.0.7",
     "jwks-rsa": {
       "jose": "5.10.0"
     }

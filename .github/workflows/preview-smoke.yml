@@ -1,7 +1,8 @@
 name: Preview smoke
 
-# Pre-main gate: signs in with the shared E2E test login and calls real
-# signed-in server routes on this commit's Vercel preview. Never skips.
+# Pre-main gate: signs in with the shared E2E test login, calls real
+# signed-in server routes on this commit's Vercel preview, then signs in
+# through the real login form in Chromium. Never skips.
 
 on:
   push:
@@ -27,6 +28,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+          cache: npm
+      - name: Install dependencies and Chromium
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
       - name: Wait for the Vercel preview of this commit
         id: preview
         env:
@@ -63,10 +69,6 @@ jobs:
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
           E2E_EMAIL: ${{ secrets.E2E_EMAIL }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-          E2E_SITE_PASSWORD: ${{ secrets.E2E_SITE_PASSWORD }}
-          E2E_INVITE_CODE: ${{ secrets.E2E_INVITE_CODE }}
-          E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
-          E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
         run: node scripts/preview-smoke.mjs
       - name: Record the gate result on this commit
         if: always()

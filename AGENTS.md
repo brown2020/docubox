@@ -58,6 +58,10 @@ runs the same gates on `dev`/`main` and smokes `GET /api/health`.
 
 - Quality gates: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 - CI: `.github/workflows/ci.yml` (lint/typecheck/test/build + `/api/health` smoke).
+- Dev preview gate: `.github/workflows/preview-smoke.yml` runs `scripts/preview-smoke.mjs`
+ (routes in `scripts/preview-smoke.config.json`) against each `dev` push's Vercel preview:
+ signed-in/signed-out/forged checks on the session, file-content, and dashboard routes, plus a
+ Playwright sign-in through `/login` asserting dashboard, trash, and profile content.
 - Auth is Firebase Auth with Clerk-compatible client adapters; server actions use `requireAuth()` / session cookies.
 - Several older `spec.md`/`CLAUDE.md` rough-edge items are already implemented
   or mitigated in code, including share links, previews, breadcrumbs, storage

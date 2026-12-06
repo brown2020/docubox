@@ -3,11 +3,205 @@
     "path": "/api/auth/session",
     "body": {
       "idToken": "{{ID_TOKEN}}"
-    }
+    },
+    "signedOut": [
+      401
+    ]
   },
   "checks": [
     {
-      "path": "/api/auth/session"
+      "path": "/api/auth/session",
+      "auth": "cookie",
+      "expect": [
+        200
+      ],
+      "contains": "\"userId\":\"{{UID}}\"",
+      "note": "session cookie resolves to the QA user",
+      "signedOut": [
+        401
+      ],
+      "signedOutContains": "\"authenticated\":false"
+    },
+    {
+      "path": "/api/files/preview-smoke-missing-file/content",
+      "auth": "cookie",
+      "expect": [
+        404
+      ],
+      "contains": "Could not load file content.",
+      "note": "session accepted, Firestore ownership lookup finds no such file",
+      "signedOut": [
+        401
+      ],
+      "signedOutContains": "Unauthorized"
+    },
+    {
+      "path": "/api/files/preview-smoke-missing-bearer/content",
+      "auth": "bearer",
+      "expect": [
+        404
+      ],
+      "contains": "Could not load file content.",
+      "note": "ID token in Authorization header, no cookie",
+      "signedOut": false
+    },
+    {
+      "path": "/dashboard",
+      "auth": "cookie",
+      "expect": [
+        200
+      ],
+      "contains": "<h1 class=\"sr-only\">Dashboard</h1>",
+      "note": "proxy accepts the session cookie",
+      "signedOut": [
+        307
+      ],
+      "signedOutLocation": "/login?redirect=%2Fdashboard"
+    },
+    {
+      "path": "/api/auth/session",
+      "auth": "none",
+      "headers": {
+        "cookie": "__session=forged-session-cookie-preview-smoke"
+      },
+      "expect": [
+        401
+      ],
+      "contains": "\"authenticated\":false",
+      "note": "forged session cookie",
+      "signedOut": false
+    },
+    {
+      "path": "/api/files/preview-smoke-missing-file/content",
+      "auth": "none",
+      "headers": {
+        "cookie": "__session=eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJwcmV2aWV3LXNtb2tlIn0.forged-signature-preview-smoke"
+      },
+      "expect": [
+        401
+      ],
+      "contains": "Unauthorized",
+      "note": "forged JWT session cookie",
+      "signedOut": false
+    },
+    {
+      "path": "/api/files/preview-smoke-missing-file/content",
+      "auth": "none",
+      "headers": {
+        "authorization": "Bearer eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJwcmV2aWV3LXNtb2tlIn0.forged-signature-preview-smoke"
+      },
+      "expect": [
+        401
+      ],
+      "contains": "Unauthorized",
+      "note": "forged bearer ID token",
+      "signedOut": false
+    },
+    {
+      "path": "/dashboard",
+      "auth": "none",
+      "headers": {
+        "cookie": "__session=forged-session-cookie-preview-smoke"
+      },
+      "expect": [
+        307
+      ],
+      "location": "/login?redirect=%2Fdashboard",
+      "note": "forged session cookie",
+      "signedOut": false
     }
-  ]
+  ],
+  "ui": {
+    "signIn": {
+      "path": "/login",
+      "email": "#email",
+      "password": "#password",
+      "submit": "form:has(#email) button[type=submit]",
+      "landing": "/dashboard",
+      "cookie": "__session",
+      "visible": [
+        {
+          "label": "Search files, summaries, tags"
+        },
+        {
+          "role": "button",
+          "name": "New folder"
+        },
+        {
+          "role": "link",
+          "name": "View trash"
+        }
+      ],
+      "hidden": [
+        {
+          "role": "button",
+          "name": "Sign In"
+        }
+      ]
+    },
+    "pages": [
+      {
+        "path": "/trash",
+        "visible": [
+          {
+            "role": "heading",
+            "name": "Trash"
+          },
+          {
+            "label": "Search files, summaries, tags"
+          }
+        ],
+        "hidden": [
+          {
+            "role": "button",
+            "name": "New folder"
+          },
+          {
+            "role": "button",
+            "name": "Sign In"
+          }
+        ]
+      },
+      {
+        "path": "/profile",
+        "visible": [
+          {
+            "text": "User Profile",
+            "exact": true
+          },
+          {
+            "text": "{{UID}}",
+            "exact": true
+          },
+          {
+            "text": "Usage Credits:"
+          }
+        ],
+        "hidden": [
+          {
+            "role": "button",
+            "name": "Sign In"
+          }
+        ]
+      }
+    ],
+    "signedOut": [
+      {
+        "path": "/profile",
+        "expectUrl": "/login?redirect=%2Fprofile",
+        "visible": [
+          {
+            "role": "button",
+            "name": "Sign In"
+          }
+        ],
+        "hidden": [
+          {
+            "text": "User Profile",
+            "exact": true
+          }
+        ]
+      }
+    ]
+  }
 }

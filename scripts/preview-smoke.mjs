@@ -74,6 +74,94 @@ async function apiKey() {
   return null;
 }
 
+function redirectTarget(res) {
+  const loc = res.headers.get("location");
+  if (!loc) return null;
+  const u = new URL(loc, base);
+  return u.origin === new URL(base).origin ? u.pathname + u.search : u.href;
+}
+
+// UI assertions name locators by their config template, never by filled
+// values, so the QA user's identity stays out of public logs.
+function locate(page, spec, vars) {
+  if (spec.role) return page.getByRole(spec.role, { name: fill(spec.name, vars), exact: true });
+  if (spec.label) return page.getByLabel(fill(spec.label, vars), { exact: true });
+  return page.getByText(fill(spec.text, vars), { exact: Boolean(spec.exact) });
+}
+const describeSpec = (s) => (s.role ? `${s.role} "${s.name}"` : s.label ? `label "${s.label}"` : `text "${s.text}"`);
+const pathOf = (url) => { const u = new URL(url); return u.pathname + u.search; };
+
+async function assertPage(page, step, vars) {
+  const want = step.expectUrl ?? step.path;
+  const at = pathOf(page.url());
+  if (at !== want) return `landed on ${at}, expected ${want}`;
+  for (const s of step.visible || []) {
+    try { await locate(page, s, vars).first().waitFor({ state: "visible", timeout: 30000 }); }
+    catch { return `missing ${describeSpec(s)}`; }
+  }
+  for (const s of step.hidden || []) {
+    if (await locate(page, s, vars).first().isVisible()) return `unexpected ${describeSpec(s)}`;
+  }
+  if (pathOf(page.url()) !== want) return `navigated away to ${pathOf(page.url())}`;
+  return null;
+}
+
+// Real-browser checks: sign in through the app's own login form (Firebase
+// client SDK + the app's session POST), then assert signed-in-only content.
+async function uiChecks(ui, vars) {
+  let chromium;
+  try { ({ chromium } = await import("playwright")); }
+  catch { fail("playwright is not installed (run npm ci and npx playwright install chromium)"); return; }
+  const record = (kind, name, detail) => {
+    const ok = detail === null;
+    results.push({ kind, name, ok, detail: ok ? "ok" : detail });
+    if (!ok) fail(`${name}: ${detail}`);
+  };
+  const errorText = (e, page) => `${String(e?.message || e).split("\n")[0]} (at ${pathOf(page.url())})`;
+  const serverErrors = [];
+  const browser = await chromium.launch();
+  const newPage = async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    if (bypass) await ctx.route(`${base}/**`, (r) => r.continue({ headers: { ...r.request().headers(), "x-vercel-protection-bypass": bypass } }));
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(45000);
+    page.on("response", (r) => { if (r.status() >= 500 && r.url().startsWith(base)) serverErrors.push(`${r.status()} ${new URL(r.url()).pathname}`); });
+    return { ctx, page };
+  };
+  try {
+    const si = ui.signIn;
+    const { ctx, page } = await newPage();
+    let detail;
+    try {
+      await page.goto(base + si.path);
+      await page.locator(si.email).fill(process.env.E2E_EMAIL);
+      await page.locator(si.password).fill(process.env.E2E_PASSWORD);
+      await page.locator(si.submit).click();
+      await page.waitForURL((u) => u.pathname === si.landing, { timeout: 60000 });
+      const hasSession = (await ctx.cookies(base)).some((c) => c.name === si.cookie && c.value);
+      detail = hasSession ? await assertPage(page, { ...si, path: si.landing }, vars) : `no ${si.cookie} cookie after sign-in`;
+    } catch (e) { detail = errorText(e, page); }
+    record("signed-in", `UI sign-in via ${si.path} form -> ${si.landing}`, detail);
+
+    for (const step of ui.pages || []) {
+      try { await page.goto(base + step.path); detail = await assertPage(page, step, vars); }
+      catch (e) { detail = errorText(e, page); }
+      record("signed-in", `UI ${step.path}`, detail);
+    }
+
+    for (const step of ui.signedOut || []) {
+      const fresh = await newPage();
+      try { await fresh.page.goto(base + step.path); detail = await assertPage(fresh.page, step, vars); }
+      catch (e) { detail = errorText(e, fresh.page); }
+      record("signed-out", `UI ${step.path} without a session`, detail);
+      await fresh.ctx.close();
+    }
+  } finally {
+    await browser.close();
+  }
+  record("setup", "UI pages returned no 5xx", serverErrors.length ? `server errors: ${[...new Set(serverErrors)].join(", ")}` : null);
+}
+
 try {
   if (cfg.gate) {
     const res = await call(cfg.gate.path, { method: cfg.gate.method || "POST", body: fill(cfg.gate.body, {}) });
@@ -107,7 +195,7 @@ try {
     const res = await call(cfg.session.path, { method: cfg.session.method || "POST", body: fill(cfg.session.body, vars), token: cfg.session.bearer ? token : undefined, headers: fill(cfg.session.headers, vars) });
     keep(res);
     const ok = res.status < 300 && !(cfg.session.requireCookie !== false && (res.headers.getSetCookie?.() || []).length === 0);
-    results.push({ kind: "signed-in", name: `${cfg.session.method || "POST"} ${cfg.session.path} (session)`, ok, detail: `HTTP ${res.status}` });
+    results.push({ kind: "setup", name: `${cfg.session.method || "POST"} ${cfg.session.path} (session)`, ok, detail: `HTTP ${res.status}` });
     if (!ok) fail(`session route ${cfg.session.path} returned ${res.status}`);
     // Signed out: a forged token must be rejected, not crash.
     if (cfg.session.forgedCheck !== false) {
@@ -120,13 +208,15 @@ try {
 
   for (const c of cfg.checks || []) {
     const name = `${c.method || "GET"} ${c.path}`.replace(/\{\{\w+\}\}/g, ":param");
+    // "token" and "bearer" send the ID token header; "bearer" sends no session cookie.
     const useToken = c.auth !== "cookie" && c.auth !== "none";
     const kind = c.auth === "none" ? "signed-out" : "signed-in";
-    const res = await call(fill(c.path, vars), { method: c.method, body: fill(c.body, vars), token: useToken ? token : undefined, cookies: c.auth === "none" ? gateJar : jar, headers: fill(c.headers, vars) });
+    const res = await call(fill(c.path, vars), { method: c.method, body: fill(c.body, vars), token: useToken ? token : undefined, cookies: c.auth === "none" || c.auth === "bearer" ? gateJar : jar, headers: fill(c.headers, vars) });
     const text = await res.text();
     const exp = c.expect || null;
     let ok = exp ? exp.includes(res.status) : res.status < 500 && ![401, 403].includes(res.status) && !(res.status >= 300 && res.status < 400);
-    if (ok && c.contains && !text.includes(c.contains)) ok = false;
+    if (ok && c.contains && !text.includes(fill(c.contains, vars))) ok = false;
+    if (ok && c.location && redirectTarget(res) !== c.location) ok = false;
     results.push({ kind, name: c.note ? `${name} (${c.note})` : name, ok, detail: `HTTP ${res.status}${process.env.PREVIEW_SMOKE_DEBUG ? " " + text.slice(0, 140).replace(/\s+/g, " ") : ""}` });
     if (!ok) fail(`${name} ${kind} returned ${res.status}`);
     if (c.signedOut !== false) {
@@ -134,10 +224,13 @@ try {
       const sexp = c.signedOut || [401, 403];
       let oko = sexp.includes(out.status);
       if (oko && c.signedOutContains && !(await out.text()).includes(c.signedOutContains)) oko = false;
+      if (oko && c.signedOutLocation && redirectTarget(out) !== c.signedOutLocation) oko = false;
       results.push({ kind: "signed-out", name, ok: oko, detail: `HTTP ${out.status}` });
-      if (!oko) fail(`${name} signed out returned ${out.status}, expected ${sexp.join("/")}`);
+      if (!oko) fail(`${name} signed out returned ${out.status}, expected ${sexp.join("/")}${c.signedOutLocation ? ` -> ${c.signedOutLocation}` : ""}`);
     }
   }
+
+  if (cfg.ui) await uiChecks(cfg.ui, vars);
 } catch (e) {
   fail(`error: ${e?.message || e}`);
 }

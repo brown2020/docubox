@@ -10,6 +10,23 @@ import { requireAuth, UnauthorizedError } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 
+const CLIENT_ERROR_MESSAGES = new Set([
+  "Invalid file",
+  "Invalid file name",
+  "Invalid storage path",
+  "Invalid storage URL",
+  "File URL is required for upload.",
+  "The file appears to be empty. Please upload a valid file.",
+]);
+
+/** Firestore/Storage outages are server errors; only known bad requests or records are 4xx. */
+function contentErrorStatus(error: unknown): number {
+  const message = error instanceof Error ? error.message : "";
+  if (message === "File not found") return 404;
+  if (message.includes("too large")) return 413;
+  return CLIENT_ERROR_MESSAGES.has(message) ? 400 : 500;
+}
+
 /**
  * Same-origin file bytes for the preview modal.
  * The browser must not fetch Firebase Storage directly: the bucket does not
@@ -41,8 +58,7 @@ export async function GET(
     if (error instanceof UnauthorizedError) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const message = error instanceof Error ? error.message : "";
-    const status = message === "File not found" ? 404 : message.includes("too large") ? 413 : 400;
+    const status = contentErrorStatus(error);
     logger.error("file-content", "Preview content request failed", { status });
     return NextResponse.json({ error: "Could not load file content." }, { status });
   }

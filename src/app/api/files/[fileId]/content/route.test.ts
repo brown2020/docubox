@@ -77,4 +77,19 @@ describe("GET /api/files/[fileId]/content", () => {
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "Could not load file content." });
   });
+
+  it("returns 400 for a file record with an invalid storage URL", async () => {
+    vi.mocked(requireAuth).mockResolvedValue({ userId: "user_1" });
+    vi.mocked(loadOwnedFileBytes).mockRejectedValue(new Error("Invalid storage URL"));
+    const response = await GET(request(), { params: Promise.resolve({ fileId: "file_1" }) });
+    expect(response.status).toBe(400);
+  });
+
+  it("returns 500 when Firestore or Storage fails", async () => {
+    vi.mocked(requireAuth).mockResolvedValue({ userId: "user_1" });
+    vi.mocked(loadOwnedFileBytes).mockRejectedValue(new Error("14 UNAVAILABLE: connection reset"));
+    const response = await GET(request(), { params: Promise.resolve({ fileId: "file_1" }) });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Could not load file content." });
+  });
 });
